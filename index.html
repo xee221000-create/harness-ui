@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="ur" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Browser Deep Harness + n8n</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, sans-serif; }
+    body { margin: 0; background: #070a10; color: #e8eef7; min-height: 100vh; }
+    canvas { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
+    .app { position: relative; z-index: 1; max-width: 780px; margin: 28px auto; padding: 16px; }
+    .panel { background: rgba(13, 19, 31, 0.88); border: 1px solid #202f4a; border-radius: 16px; padding: 20px; backdrop-filter: blur(10px); }
+    .top { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+    .badge { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; background: #101b30; font-size: 13px; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: #3b82f6; }
+    .dot.running { background: #f59e0b; }
+    .dot.done { background: #10b981; }
+    .dot.err { background: #ef4444; }
+    .grid { display: grid; grid-template-columns: 1fr auto; gap: 10px; margin-bottom: 12px; }
+    input, textarea { width: 100%; background: #070b14; color: #fff; border: 1px solid #253654; border-radius: 10px; padding: 11px 12px; font-size: 14px; direction: ltr; text-align: left; }
+    textarea { min-height: 92px; direction: rtl; text-align: right; font-size: 15px; }
+    .controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 12px 0; font-size: 14px; }
+    button { background: #2563eb; color: #fff; border: 0; border-radius: 10px; padding: 10px 16px; font-size: 14px; cursor: pointer; }
+    button.secondary { background: #18243a; border: 1px solid #2c4063; }
+    pre { background: #05080f; border: 1px solid #1b2840; border-radius: 12px; padding: 14px; font-size: 13px; line-height: 1.5; overflow: auto; direction: ltr; text-align: left; max-height: 340px; }
+  </style>
+</head>
+<body>
+  <canvas id="fx"></canvas>
+  <div class="app">
+    <div class="panel">
+      <div class="top">
+        <strong>Browser Harness Core (Free)</strong>
+        <div class="badge"><span id="dot" class="dot"></span><span id="status">idle</span></div>
+      </div>
+
+      <div class="grid">
+        <input id="webhookUrl" type="url" placeholder="https://your-n8n-domain/webhook/harness" />
+        <button class="secondary" id="saveBtn" type="button">Save URL</button>
+      </div>
+
+      <textarea id="taskInput" placeholder="یہاں اپنا ٹاسک یا کمانڈ لکھیں..."></textarea>
+
+      <div class="controls">
+        <label><input type="checkbox" id="dryRun" checked /> Dry Run (محفوظ ٹیسٹ)</label>
+        <label><input type="checkbox" id="sendN8n" /> n8n Webhook بھیجیں</label>
+        <button id="runBtn" type="button">Run in Browser</button>
+        <button class="secondary" id="voiceBtn" type="button">🎙️ Voice</button>
+      </div>
+
+      <pre id="log">براؤزر ہارنس تیار ہے۔ URL سیو کریں اور Run دبائیں۔</pre>
+    </div>
+  </div>
+
+  <script>
+    const webhookEl = document.getElementById("webhookUrl");
+    const logEl = document.getElementById("log");
+    const dotEl = document.getElementById("dot");
+    const statusEl = document.getElementById("status");
+    const runBtn = document.getElementById("runBtn");
+
+    webhookEl.value = localStorage.getItem("n8n_webhook_url") || "";
+
+    document.getElementById("saveBtn").onclick = () => {
+      localStorage.setItem("n8n_webhook_url", webhookEl.value.trim());
+      appendLog({ info: "Webhook URL saved in browser." });
+    };
+
+    function setStatus(s) {
+      statusEl.textContent = s;
+      dotEl.className = "dot " + s;
+    }
+
+    function appendLog(obj) {
+      const prev = logEl.textContent === "براؤزر ہارنس تیار ہے۔ URL سیو کریں اور Run دبائیں۔" ? "" : logEl.textContent + "\n\n";
+      logEl.textContent = prev + JSON.stringify(obj, null, 2);
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    function localHarnessPlan(task) {
+      const steps = [
+        "1. Parse user intent & validate constraints",
+        "2. Build execution payload for n8n",
+        "3. Verify dry-run / approval gate"
+      ];
+      return { engine: "browser-free-harness", task, steps };
+    }
+
+    runBtn.onclick = async () => {
+      const task = document.getElementById("taskInput").value.trim();
+      if (!task) return;
+
+      const dryRun = document.getElementById("dryRun").checked;
+      const sendN8n = document.getElementById("sendN8n").checked;
+      const url = webhookEl.value.trim();
+
+      runBtn.disabled = true;
+      setStatus("running");
+
+      const plan = localHarnessPlan(task);
+      const record = { time: new Date().toISOString(), dryRun, plan, n8n: null };
+
+      try {
+        if (sendN8n && dryRun) {
+          record.n8n = { skipped: true, reason: "Dry Run is ON" };
+        } else if (sendN8n && !dryRun) {
+          if (!url) throw new Error("n8n Webhook URL درج کریں۔");
+          const res = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ source: "browser-harness", task, plan })
+          });
+          record.n8n = { ok: res.ok, status: res.status, body: await res.text() };
+        }
+        appendLog(record);
+        setStatus("done");
+      } catch (err) {
+        appendLog({ time: new Date().toISOString(), error: err.message });
+        setStatus("err");
+      } finally {
+        runBtn.disabled = false;
+      }
+    };
+
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const voiceBtn = document.getElementById("voiceBtn");
+    if (!SpeechRec) {
+      voiceBtn.disabled = true;
+    } else {
+      voiceBtn.onclick = () => {
+        const rec = new SpeechRec();
+        rec.lang = "ur-PK";
+        rec.onresult = (e) => {
+          document.getElementById("taskInput").value = e.results[0][0].transcript;
+        };
+        rec.start();
+      };
+    }
+
+    const c = document.getElementById("fx"), ctx = c.getContext("2d");
+    let w, h, pts = [];
+    const resize = () => { w = c.width = innerWidth; h = c.height = innerHeight; };
+    resize(); addEventListener("resize", resize);
+    for (let i = 0; i < 55; i++) pts.push({ x: Math.random()*w, y: Math.random()*h, vx: (Math.random()-.5)*.35, vy: (Math.random()-.5)*.35 });
+    (function anim() {
+      ctx.clearRect(0, 0, w, h);
+      for (const p of pts) {
+        p.x += p.vx; p.y += p.vy;
+        if (p.x < 0 || p.x > w) p.vx *= -1;
+        if (p.y < 0 || p.y > h) p.vy *= -1;
+        ctx.fillStyle = "rgba(59,130,246,0.45)";
+        ctx.beginPath(); ctx.arc(p.x, p.y, 1.6, 0, Math.PI*2); ctx.fill();
+      }
+      requestAnimationFrame(anim);
+    })();
+  </script>
+</body>
+</html>
